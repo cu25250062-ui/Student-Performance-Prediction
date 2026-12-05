@@ -13,8 +13,9 @@ st.set_page_config(
 # Load trained model and preprocessor
 @st.cache_resource
 def load_model():
-    bundle = joblib.load("student_performance_model.pkl")
-    return bundle["model"], bundle["preprocessor"]
+       model = joblib.load("student_performance_model.pkl")
+    preprocessor = joblib.load("preprocessor.pkl")
+    return model, preprocessor
 
 model, preprocessor = load_model()
 
