@@ -2,6 +2,7 @@
 import streamlit as st
 import pandas as pd
 import joblib
+import numpy as np
 
 # Page configuration
 st.set_page_config(
@@ -13,144 +14,142 @@ st.set_page_config(
 # Load trained model and preprocessor
 @st.cache_resource
 def load_model():
-       model = joblib.load("student_performance_model.pkl")
+    model = joblib.load("student_performance_model.pkl")
     preprocessor = joblib.load("preprocessor.pkl")
     return model, preprocessor
 
-model, preprocessor = load_model()
+
+try:
+    model, preprocessor = load_model()
+except Exception as e:
+    st.error(f"Error loading model: {e}")
+    st.stop()
+
+
+# Extract feature information from preprocessor
+if not hasattr(preprocessor, "feature_names_in_"):
+    st.error("Preprocessor does not contain feature names.")
+    st.stop()
+
+feature_names = list(preprocessor.feature_names_in_)
+
+# Find categorical encoder categories
+categorical_options = {}
+
+def find_encoder(transformer):
+    if hasattr(transformer, "categories_"):
+        return transformer
+
+    if hasattr(transformer, "named_steps"):
+        for step in transformer.named_steps.values():
+            result = find_encoder(step)
+            if result is not None:
+                return result
+
+    return None
+
+
+for name, transformer, columns in preprocessor.transformers_:
+    if name == "remainder" or columns is None:
+        continue
+
+    if isinstance(columns, slice):
+        columns = feature_names[columns]
+    elif isinstance(columns, str):
+        columns = [columns]
+    else:
+        columns = list(columns)
+
+    encoder = find_encoder(transformer)
+
+    if encoder is not None:
+        for col, categories in zip(columns, encoder.categories_):
+            categorical_options[col] = [
+                value for value in categories
+                if not pd.isna(value)
+            ]
+
 
 # Website heading
 st.title("🎓 Student Performance Prediction")
-st.write("Predict a student's final grade using Machine Learning.")
+st.write(
+    "Predict a student's final grade using Machine Learning."
+)
+
 st.divider()
 
 st.subheader("Enter Student Details")
 
+# Input form
 with st.form("student_form"):
+
+    input_values = {}
 
     col1, col2 = st.columns(2)
 
-    with col1:
-        st.subheader("Personal Information")
+    for i, feature in enumerate(feature_names):
 
-        school = st.selectbox("School", ["GP", "MS"])
-        sex = st.selectbox("Gender", ["F", "M"])
-        age = st.number_input("Age", 15, 22, 17)
-        address = st.selectbox("Address", ["U", "R"])
-        famsize = st.selectbox("Family Size", ["GT3", "LE3"])
-        Pstatus = st.selectbox("Parent Status", ["T", "A"])
+        current_col = col1 if i % 2 == 0 else col2
 
-        Medu = st.number_input("Mother's Education (0-4)", 0, 4, 2)
-        Fedu = st.number_input("Father's Education (0-4)", 0, 4, 2)
+        with current_col:
 
-        Mjob = st.selectbox(
-            "Mother's Job",
-            ["teacher", "health", "services", "at_home", "other"]
-        )
+            if feature in categorical_options:
+                options = categorical_options[feature]
 
-        Fjob = st.selectbox(
-            "Father's Job",
-            ["teacher", "health", "services", "at_home", "other"]
-        )
+                if len(options) > 0:
+                    input_values[feature] = st.selectbox(
+                        feature.replace("_", " ").title(),
+                        options
+                    )
+                else:
+                    input_values[feature] = st.text_input(
+                        feature.replace("_", " ").title()
+                    )
 
-        reason = st.selectbox(
-            "Reason for Choosing School",
-            ["home", "reputation", "course", "other"]
-        )
+            else:
+                input_values[feature] = st.number_input(
+                    feature.replace("_", " ").title(),
+                    value=0.0,
+                    step=1.0
+                )
 
-        guardian = st.selectbox(
-            "Guardian",
-            ["mother", "father", "other"]
-        )
-
-    with col2:
-        st.subheader("Academic and Lifestyle Information")
-
-        traveltime = st.number_input("Travel Time (1-4)", 1, 4, 1)
-        studytime = st.number_input("Study Time (1-4)", 1, 4, 2)
-        failures = st.number_input("Past Class Failures", 0, 3, 0)
-
-        schoolsup = st.selectbox("School Support", ["yes", "no"])
-        famsup = st.selectbox("Family Support", ["yes", "no"])
-        paid = st.selectbox("Extra Paid Classes", ["yes", "no"])
-        activities = st.selectbox("Extra Activities", ["yes", "no"])
-        nursery = st.selectbox("Attended Nursery", ["yes", "no"])
-        higher = st.selectbox("Wants Higher Education", ["yes", "no"])
-        internet = st.selectbox("Internet Access", ["yes", "no"])
-        romantic = st.selectbox("In a Relationship", ["yes", "no"])
-
-        famrel = st.number_input("Family Relationship (1-5)", 1, 5, 4)
-        freetime = st.number_input("Free Time (1-5)", 1, 5, 3)
-        goout = st.number_input("Going Out (1-5)", 1, 5, 3)
-        Dalc = st.number_input("Workday Alcohol Consumption (1-5)", 1, 5, 1)
-        Walc = st.number_input("Weekend Alcohol Consumption (1-5)", 1, 5, 1)
-        health = st.number_input("Health Status (1-5)", 1, 5, 3)
-        absences = st.number_input("Number of Absences", 0, 100, 0)
-
-    st.subheader("Previous Grades")
-
-    grade1 = st.number_input("First Period Grade (G1)", 0, 20, 10)
-    grade2 = st.number_input("Second Period Grade (G2)", 0, 20, 10)
-
-    submit = st.form_submit_button(
-        "Predict Final Grade",
+    submitted = st.form_submit_button(
+        "Predict Student Performance",
         use_container_width=True
     )
 
-# Prediction
-if submit:
 
-    input_data = pd.DataFrame([{
-        "school": school,
-        "sex": sex,
-        "age": age,
-        "address": address,
-        "famsize": famsize,
-        "Pstatus": Pstatus,
-        "Medu": Medu,
-        "Fedu": Fedu,
-        "Mjob": Mjob,
-        "Fjob": Fjob,
-        "reason": reason,
-        "guardian": guardian,
-        "traveltime": traveltime,
-        "studytime": studytime,
-        "failures": failures,
-        "schoolsup": schoolsup,
-        "famsup": famsup,
-        "paid": paid,
-        "activities": activities,
-        "nursery": nursery,
-        "higher": higher,
-        "internet": internet,
-        "romantic": romantic,
-        "famrel": famrel,
-        "freetime": freetime,
-        "goout": goout,
-        "Dalc": Dalc,
-        "Walc": Walc,
-        "health": health,
-        "absences": absences,
-        "G1": grade1,
-        "G2": grade2
-    }])
+# Prediction
+if submitted:
 
     try:
-        processed_data = preprocessor.transform(input_data)
-        prediction = model.predict(processed_data)[0]
+        input_df = pd.DataFrame(
+            [input_values],
+            columns=feature_names
+        )
+
+        processed_data = preprocessor.transform(input_df)
+
+        prediction = model.predict(processed_data)
+
+        result = float(np.asarray(prediction).flatten()[0])
 
         st.divider()
-        st.success("Prediction Completed Successfully!")
+        st.subheader("Prediction Result")
 
-        st.metric(
-            label="Predicted Final Grade (G3)",
-            value=f"{prediction:.2f} / 20"
+        st.success(
+            f"Predicted Student Performance: {result:.2f}"
         )
 
         st.info(
-            "This prediction is an estimate based on the trained "
-            "Random Forest Machine Learning model."
+            "Prediction generated successfully using the trained Machine Learning model."
         )
 
     except Exception as e:
         st.error(f"Prediction Error: {e}")
+
+
+# Footer
+st.divider()
+st.caption("Student Performance Prediction | Machine Learning Project")
+
